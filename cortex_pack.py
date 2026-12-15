@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pack a folder of SKILL.md files into a Cortex brain.
 
-Usage: python cortex_pack.py <skills-folder>
+Usage: python cortex_pack.py [--router] <skills-folder>
 
 Writes ./cortex-pack in the current directory. Reads the source. Does not
 modify it. Refuses a destination that looks like a live agent folder, sits
@@ -39,6 +39,13 @@ from pack_brain import (  # noqa: E402
     scrub_rel,
     secret_marker,
     stop_card,
+)
+from sequences import (  # noqa: E402
+    ROUTER_BODY,
+    SequenceError,
+    build_read_list,
+    sequence_pairs,
+    sequences_index,
 )
 
 
@@ -128,7 +135,11 @@ def refuse(dest: Path, source: Path) -> str:
     return ""
 
 
-def write_pack(source: Path, dest: Path) -> dict:
+def write_pack(source: Path, dest: Path, router: bool = False) -> dict:
+    try:
+        sequence_files = sequence_pairs(source)
+    except SequenceError as error:
+        raise SystemExit(str(error)) from error
     paths = iter_skill_files(source)
     packed: list[tuple[str, str, int, str]] = []
     for path in paths:
@@ -142,7 +153,7 @@ def write_pack(source: Path, dest: Path) -> dict:
         redactions = counts["secret"] + counts["email"] + counts["phone"]
         rel = pack_rel(source, path)
         packed.append((rel.as_posix(), text, redactions, skill_description(text)))
-    if not packed:
+    if not packed and not sequence_files:
         raise SystemExit("Nothing safe to pack.")
     date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     regions = category_regions([item[0] for item in packed])
@@ -168,6 +179,28 @@ def write_pack(source: Path, dest: Path) -> dict:
                 "dependencies": row["dependencies"],
                 "description": description,
             })
+        for path, posix in sequence_files:
+            try:
+                original = normalized_text(path).lstrip("\ufeff")
+            except (OSError, PackError) as error:
+                raise SystemExit(f"{posix} could not be packed: {error}") from error
+            text, counts = scrub(original)
+            if residue(text):
+                raise SystemExit(f"{posix} still had a secret or a contact after stripping.")
+            redactions = counts["secret"] + counts["email"] + counts["phone"]
+            headed, row = record_text(posix, text, regions, date, redactions)
+            target = dest / posix
+            if not is_under(dest, target):
+                raise SystemExit("pack path escaped")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(headed, encoding="utf-8", newline="\n")
+            files.append(row)
+        agents = source / "AGENTS.md"
+        if router and not (agents.is_file() and not agents.is_symlink()):
+            headed, row = record_text("AGENTS.md", ROUTER_BODY, regions, date, 0)
+            target = dest / "AGENTS.md"
+            target.write_text(headed, encoding="utf-8", newline="\n")
+            files.append(row)
         kept_body = "Kept notes, in order. Read each file under growth/accepted/.\n"
         kept, _kept_row = record_text("growth/kept.md", kept_body, regions, date)
         ensure_growth_dirs(dest)
@@ -207,8 +240,12 @@ def write_pack(source: Path, dest: Path) -> dict:
             "jobs": [],
             "profiles": [],
             "read": "full-file",
+            "read_list": build_read_list(files),
             "note": "The source folder was not modified. Jobs and profiles were not copied. The pattern does not prove every secret was found.",
         }
+        index = sequences_index(files)
+        if index:
+            manifest["sequences"] = index
         (dest / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
         return manifest
     except BaseException:
@@ -218,10 +255,15 @@ def write_pack(source: Path, dest: Path) -> dict:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
-        print("usage: python cortex_pack.py <skills-folder>", file=sys.stderr)
+    args = list(argv[1:])
+    router = False
+    if "--router" in args:
+        router = True
+        args = [item for item in args if item != "--router"]
+    if len(args) != 1:
+        print("usage: python cortex_pack.py [--router] <skills-folder>", file=sys.stderr)
         return 2
-    source = Path(argv[1]).resolve()
+    source = Path(args[0]).resolve()
     if not source.is_dir() or source.is_symlink():
         print("That folder was not found.", file=sys.stderr)
         return 2
@@ -231,7 +273,7 @@ def main(argv: list[str]) -> int:
         print(reason, file=sys.stderr)
         return 2
     before = snapshot(source)
-    manifest = write_pack(source, dest)
+    manifest = write_pack(source, dest, router=router)
     after = snapshot(source)
     if before != after:
         import shutil

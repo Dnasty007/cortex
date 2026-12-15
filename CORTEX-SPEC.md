@@ -33,7 +33,7 @@ manifest: manifest.json
 birth: BIRTH.md
 birth.path: the brain root
 birth.role: the birth ritual
-birth.first_load: verify every sha256 in manifest.files[] against the actual file bytes on disk, confirm STOP.json was read, and state that nothing starts itself. The manifest itself has no self-checksum and is not verified.
+birth.first_load: verify every sha256 in manifest.files[] against the actual file bytes on disk, confirm STOP.json is the first entry in manifest.read_list, and state that nothing starts itself. The manifest itself has no self-checksum and is not verified.
 grow: GROW.md
 grow.path: the brain root
 grow.role: growth instructions
@@ -53,6 +53,21 @@ query_script: brain-query.mjs
 query_script.role: lists paths and headers. It does not print file bodies. scanner/pack_brain.py writes this file. cortex_pack.py does not.
 
 layout.notes: Each skill copy is only SKILL.md. Files beside a skill stay in the source. memory files are copied only when the source folder has them. cortex_pack.py packs skills from the folder it is given. scanner/pack_brain.py may also write ASK.md, START.md, INSTALL.txt, and brain-query.mjs.
+sequences: sequences/<process>/<NN>_<slug>/CONTEXT.md
+sequences.pack: both builders copy that CONTEXT.md and no other file in the step. output/ and every other step file stay in the source.
+sequences.process: lowercase words separated by hyphens.
+sequences.step: NN is 01 through 99. The slug is lowercase words separated by hyphens. Order is the number. A gap, such as 01 then 02 then 05, keeps that order.
+sequences.duplicate: two steps in one process with the same NN are an error. Both builders and the walk test stop and name each folder.
+sequences.header: type guide. brain-region frontal-l. The skill field is empty.
+sequences.index: manifest.sequences when at least one step is packed. The key is absent when there are none. Each process has name and steps. Each step has order, slug, path, and sha256.
+sequences.contract: a packed CONTEXT.md is a manifest.files row, so its path, bytes, and sha256 are in the contract body. manifest.sequences is not a contract body key.
+context.headings: CONTEXT.md has the headings ## Inputs, ## Process, ## Outputs, and ## Check.
+context.check: Check names a person or a file. A check that is not a person may write check.md beside the output, with the first line pass or fail: and the reason. check.md stays in the source.
+router: AGENTS.md
+router.flag: --router on cortex_pack.py and on scanner/pack_brain.py
+router.writes: the pointer only when the source has no AGENTS.md. An existing AGENTS.md is not replaced.
+router.role: a short pointer. BIRTH.md and START.md stay the primary entry. The read order does not change.
+router.text: the pointer names BIRTH.md and START.md, and it says the manifest read list begins with STOP.json.
 
 ## header
 
@@ -107,6 +122,9 @@ manifest.growth.pending[]: path, bytes, sha256, type, skill, brain-region, versi
 manifest.growth.accepted[]: path, bytes, sha256, type, skill, brain-region, version, date, dependencies
 manifest.jobs: []
 manifest.profiles: []
+read_list: an array on manifest.json. The first entry is STOP.json. Later entries, for files that are present, are ASK.json, BIRTH.md, GROW.md, HERMES-HANDOFF.md, the soul files in alphabetical order, memories/MEMORY.md, memories/USER.md, skills in manifest.files order, then sequence CONTEXT.md files in step order. The walk test checks that the first entry is STOP.json. It does not claim an agent has already read the file.
+read_list.contract: read_list is not a contract body key. The contract key read stays the string full-file.
+read_list.old: a pack built before this field still installs. Place checks the file bytes. The walk test reports that the read list is missing.
 
 manifest.notes: description is the skill description after redaction, clipped to 200 characters. Which extra manifest fields exist depends on the builder. See builders.
 
@@ -139,6 +157,13 @@ place.dest: the destination must be empty
 sealed.place: accepted when the destination is empty and the pack is sealed
 query: brain-query.mjs
 query.packs: portable or sealed. Readers use brain-query.mjs on either.
+walk: python scanner/walk_test.py <pack>
+walk.readonly: the script does not write, accept a note, or start an agent.
+walk.checksum: every sha256 in manifest.files[] is compared to the file bytes.
+walk.stop: STOP.json is the first entry in manifest.read_list.
+walk.duplicate: a repeated NN names the folders and the script exits 1.
+walk.report: the birth line, the pending count, the accepted count, and each sequence step. A missing check.md is reported as no check file. That report is not a failure.
+walk.headings: a packed CONTEXT.md without ## Inputs, ## Process, ## Outputs, and ## Check fails the walk.
 
 ## query
 

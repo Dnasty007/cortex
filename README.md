@@ -4,7 +4,7 @@ Cortex is a portable brain format for AI agents — a folder any model can load 
 
 Every agent session today starts from zero, and switching providers means re-explaining everything. Cortex makes the brain the artifact, not the conversation.
 
-Build packs a source folder into a sealed or portable brain with SHA-256 checksums and redacted secrets. Birth is the first-load ritual: the receiving agent verifies every file listed in the manifest, confirms STOP was read, and states that nothing starts itself. Growth lets the agent propose memory changes as notes with a From line. A human accepts or rejects each note, so the brain compounds without anyone hand-editing the memory files.
+Build packs a source folder into a sealed or portable brain with SHA-256 checksums and redacted secrets. Birth is the first-load ritual: the receiving agent verifies every file listed in the manifest, confirms STOP.json is the first entry in the manifest read list, and states that nothing starts itself. Growth lets the agent propose memory changes as notes with a From line. A human accepts or rejects each note, so the brain compounds without anyone hand-editing the memory files.
 
 `cortex_pack.py` builds a portable unsealed pack you can hand to anyone. Place will not install that pack. `scanner/pack_brain.py` builds a sealed pack that passes the Place installer. Place refuses a tampered file, a destination that already has files, and a folder that looks like a live agent home. A sibling is exempt when it is itself a Cortex brain: `manifest.json` format `cortex-pack-2`, a `BIRTH.md`, and no secret-shaped name. Finished brains can sit beside each other.
 
@@ -12,6 +12,18 @@ Build packs a source folder into a sealed or portable brain with SHA-256 checksu
 python cortex_pack.py <skills-folder>
 python scanner/pack_brain.py --home <home> --out <pack>
 python scanner/pack_brain.py --pack <pack> --dest <empty-folder>
+python scanner/walk_test.py <pack>
+```
+
+A multi-step process is a numbered folder: `sequences/<process>/01_name/CONTEXT.md`. Both packers copy that file only. `output/` and every other file in the step stay in the source. `manifest.sequences` lists the steps when any were packed. Two steps in one process that share a number stop the pack and name the folders. Gaps such as 01, 02, 05 keep that order.
+
+The walk test reads the pack and does not write. It checks every manifest sha256, checks that STOP.json is the first entry in the manifest read list, and prints the birth line, the growth counts, and the sequence steps.
+
+`--router` writes a short `AGENTS.md` pointer when the source does not already have one. `BIRTH.md` and `START.md` stay the primary entry.
+
+```bat
+python cortex_pack.py --router <skills-folder>
+python scanner/pack_brain.py --router --home <home> --out <pack>
 ```
 
 ## Setup
