@@ -12,7 +12,13 @@ import json
 import sys
 from pathlib import Path
 
-from sequences import SequenceError, missing_headings, parse_context_path, sequence_pairs
+from sequences import (
+    SequenceError,
+    missing_headings,
+    parse_context_path,
+    sequence_listing_errors,
+    sequence_pairs,
+)
 
 
 def _regular(path: Path) -> bool:
@@ -126,10 +132,21 @@ def walk(folder: Path) -> tuple[str, bool]:
                 fails.append(f"{rel} is missing {', '.join(missing)}")
     lines.append(f"checksums: {matched} match")
     pairs: list[tuple[Path, str]] = []
+    disk_paths: list[str] | None = None
     try:
         pairs = sequence_pairs(folder)
+        disk_paths = [posix for _path, posix in pairs]
     except SequenceError as error:
         fails.append(str(error))
+    if disk_paths is not None:
+        fails.extend(
+            sequence_listing_errors(
+                files,
+                disk_paths,
+                manifest.get("sequences"),
+                check_index="sequences" in manifest,
+            )
+        )
     lines.append(f"birth: {_birth_line(folder)}")
     lines.append(f"growth_pending: {_count_notes(folder / 'growth' / 'pending')}")
     lines.append(f"growth_accepted: {_count_notes(folder / 'growth' / 'accepted')}")

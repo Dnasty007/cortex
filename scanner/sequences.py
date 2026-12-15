@@ -16,8 +16,6 @@ class SequenceError(Exception):
 PROCESS_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 STEP_NAME = re.compile(r"^(\d{2})_([a-z0-9]+(?:-[a-z0-9]+)*)$")
 HEADINGS = ("## Inputs", "## Process", "## Outputs", "## Check")
-ROUTER_MARK = "This file points at the Cortex brain."
-
 ROUTER_BODY = """# Agents
 
 This file points at the Cortex brain. BIRTH.md is the birth ritual. START.md says how to open this folder.
@@ -27,6 +25,26 @@ The manifest read list begins with STOP.json. Read that entry first, then BIRTH.
 Open a skill only when its title is the task. Open one sequence step, the CONTEXT.md under sequences/, only for the step you are on.
 """
 
+PORTABLE_ROUTER_BODY = """# Agents
+
+This file points at the Cortex brain. BIRTH.md is the birth ritual.
+
+The manifest read list begins with STOP.json. Read that entry first, then BIRTH.md, then GROW.md.
+
+Open a skill only when its title is the task. Open one sequence step, the CONTEXT.md under sequences/, only for the step you are on.
+"""
+
+
+def _step_parts(name: str) -> tuple[str, str] | None:
+    """Return (order, slug) for a step folder from 01 to 99."""
+    match = STEP_NAME.fullmatch(name)
+    if not match:
+        return None
+    order = int(match.group(1))
+    if order < 1 or order > 99:
+        return None
+    return match.group(1), match.group(2)
+
 
 def parse_context_path(posix: str) -> tuple[str, int, str] | None:
     parts = posix.replace("\\", "/").split("/")
@@ -35,10 +53,10 @@ def parse_context_path(posix: str) -> tuple[str, int, str] | None:
     process, step = parts[1], parts[2]
     if not PROCESS_NAME.fullmatch(process):
         return None
-    match = STEP_NAME.fullmatch(step)
-    if not match:
+    parsed = _step_parts(step)
+    if not parsed:
         return None
-    return process, int(match.group(1)), "/".join(parts)
+    return process, int(parsed[0]), "/".join(parts)
 
 
 def is_sequence_context(posix: str) -> bool:
@@ -49,11 +67,22 @@ def _duplicate_message(process: str, order: str, folders: list[str]) -> str:
     return f"Two steps in sequences/{process} share {order}: {', '.join(folders)}"
 
 
+def _context_file(context: Path, root_real: Path) -> bool:
+    try:
+        if context.is_symlink() or not context.is_file():
+            return False
+        return context.resolve().is_relative_to(root_real)
+    except (OSError, ValueError):
+        return False
+
+
 def sequence_pairs(root: Path) -> list[tuple[Path, str]]:
     """Return each CONTEXT.md as (source file, posix path), in step order.
 
-    A repeated NN inside one process raises SequenceError and names the folders.
-    Gaps in the numbers are kept.
+    Every step folder named NN_slug counts toward a duplicate NN, even when it
+    has no CONTEXT.md. A CONTEXT.md is returned only when that file is present.
+    Step 00 is rejected. A folder whose name starts with a digit but is not
+    NN_slug is an error. Gaps in the numbers are kept.
     """
     base = root / "sequences"
     try:
@@ -66,6 +95,7 @@ def sequence_pairs(root: Path) -> list[tuple[Path, str]]:
         return []
     grouped: dict[tuple[str, str], list[str]] = {}
     found: list[tuple[str, int, str, Path]] = []
+    problems: list[str] = []
     try:
         processes = list(base.iterdir())
     except OSError as error:
@@ -96,33 +126,28 @@ def sequence_pairs(root: Path) -> list[tuple[Path, str]]:
                 continue
             if step_link or not step_dir_ok:
                 continue
-            match = STEP_NAME.fullmatch(step_dir.name)
-            if not match:
-                continue
-            context = step_dir / "CONTEXT.md"
-            try:
-                context_link = context.is_symlink()
-                context_file = context.is_file()
-            except OSError:
-                continue
-            if context_link or not context_file:
-                continue
-            try:
-                if not context.resolve().is_relative_to(root_real):
-                    continue
-            except (OSError, ValueError):
-                continue
-            order = match.group(1)
             folder = f"sequences/{process_dir.name}/{step_dir.name}"
-            grouped.setdefault((process_dir.name, order), []).append(folder)
-            found.append((process_dir.name, int(order), f"{folder}/CONTEXT.md", context))
+            parsed = _step_parts(step_dir.name)
+            if parsed:
+                order, _slug = parsed
+                grouped.setdefault((process_dir.name, order), []).append(folder)
+                context = step_dir / "CONTEXT.md"
+                if _context_file(context, root_real):
+                    found.append((process_dir.name, int(order), f"{folder}/CONTEXT.md", context))
+                continue
+            if not step_dir.name[:1].isdigit():
+                continue
+            if STEP_NAME.fullmatch(step_dir.name):
+                problems.append(f"{folder} is not a step from 01 to 99")
+            else:
+                problems.append(f"{folder} is not a step folder named NN_slug")
     errors = [
         _duplicate_message(process, order, sorted(folders))
         for (process, order), folders in sorted(grouped.items())
         if len(folders) > 1
     ]
-    if errors:
-        raise SequenceError(" ".join(errors))
+    if problems or errors:
+        raise SequenceError(" ".join(sorted(problems) + errors))
     found.sort(key=lambda item: (item[0], item[1], item[2]))
     return [(path, posix) for _process, _order, posix, path in found]
 
@@ -136,10 +161,11 @@ def sequences_index(files: list[dict]) -> list[dict]:
         if not parsed:
             continue
         process, order, path = parsed
+        slug = _step_parts(path.split("/")[2])
         groups.setdefault(process, []).append(
             {
                 "order": f"{order:02d}",
-                "slug": path.split("/")[2],
+                "slug": slug[1] if slug else "",
                 "path": path,
                 "sha256": str(item.get("sha256") or ""),
             }
@@ -188,5 +214,74 @@ def missing_headings(text: str) -> list[str]:
     return [heading for heading in HEADINGS if heading not in lines]
 
 
-def is_router_pointer(text: str) -> bool:
-    return ROUTER_MARK in text
+def sequence_listing_errors(
+    files: list,
+    disk_paths: list[str],
+    sequences: object = None,
+    *,
+    check_index: bool = False,
+) -> list[str]:
+    """Compare step CONTEXT.md files on disk with the manifest.
+
+    A step file on disk that is not in manifest.files is an error. When
+    manifest.sequences is present, its order, slug, path, and sha256 are
+    checked against the packed file. A step listed only in that index and
+    missing on disk is an error. A file listed in manifest.files and missing
+    on disk is left to the checksum loop.
+    """
+    listed: dict[str, dict] = {}
+    for item in files:
+        if not isinstance(item, dict):
+            continue
+        rel = str(item.get("path") or "").replace("\\", "/")
+        if parse_context_path(rel):
+            listed[rel] = item
+    errors: list[str] = []
+    for posix in disk_paths:
+        if posix not in listed:
+            errors.append(f"{posix} is not in the manifest")
+    if not check_index:
+        return errors
+    if not isinstance(sequences, list):
+        errors.append("manifest.sequences is not a list")
+        return errors
+    seen: set[str] = set()
+    for process in sequences:
+        if not isinstance(process, dict):
+            errors.append("a manifest sequence is not an object")
+            continue
+        name = str(process.get("name") or "")
+        steps = process.get("steps")
+        if not isinstance(steps, list):
+            errors.append(f"{name or 'a process'} has no sequence steps")
+            continue
+        for step in steps:
+            if not isinstance(step, dict):
+                errors.append("a manifest sequence step is not an object")
+                continue
+            path = str(step.get("path") or "").replace("\\", "/")
+            parsed = parse_context_path(path)
+            if not parsed:
+                errors.append(f"{path or 'a sequence step'} is not a sequence step")
+                continue
+            process_name, order, _full = parsed
+            seen.add(path)
+            slug = _step_parts(path.split("/")[2])
+            slug_text = slug[1] if slug else ""
+            if name != process_name:
+                errors.append(f"{path} is listed under the wrong process")
+            if str(step.get("order") or "") != f"{order:02d}":
+                errors.append(f"{path} has the wrong sequence order")
+            if str(step.get("slug") or "") != slug_text:
+                errors.append(f"{path} has the wrong sequence slug")
+            row = listed.get(path)
+            if row is None:
+                errors.append(f"{path} is listed in manifest.sequences but is not in the manifest files")
+                if path not in disk_paths:
+                    errors.append(f"{path} is missing")
+            elif str(step.get("sha256") or "") != str(row.get("sha256") or ""):
+                errors.append(f"{path} does not match its manifest sequence sha256")
+    for path in sorted(listed):
+        if path not in seen:
+            errors.append(f"{path} is not in manifest.sequences")
+    return errors

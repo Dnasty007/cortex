@@ -41,7 +41,7 @@ from pack_brain import (  # noqa: E402
     stop_card,
 )
 from sequences import (  # noqa: E402
-    ROUTER_BODY,
+    PORTABLE_ROUTER_BODY,
     SequenceError,
     build_read_list,
     sequence_pairs,
@@ -195,9 +195,8 @@ def write_pack(source: Path, dest: Path, router: bool = False) -> dict:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(headed, encoding="utf-8", newline="\n")
             files.append(row)
-        agents = source / "AGENTS.md"
-        if router and not (agents.is_file() and not agents.is_symlink()):
-            headed, row = record_text("AGENTS.md", ROUTER_BODY, regions, date, 0)
+        if router and not any(item["path"] == "AGENTS.md" for item in files):
+            headed, row = record_text("AGENTS.md", PORTABLE_ROUTER_BODY, regions, date, 0)
             target = dest / "AGENTS.md"
             target.write_text(headed, encoding="utf-8", newline="\n")
             files.append(row)

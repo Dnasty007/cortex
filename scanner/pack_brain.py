@@ -21,7 +21,6 @@ from sequences import (
     ROUTER_BODY,
     SequenceError,
     build_read_list,
-    is_router_pointer,
     is_sequence_context,
     sequence_pairs,
     sequences_index,
@@ -1081,10 +1080,8 @@ def build_pack(home: Path, out: Path, label: str, rules_only: bool = False, hold
                     scheduled.append(label_text)
         scheduled.sort(key=str.casefold)
         if router:
-            agents = home / "AGENTS.md"
             have_agents = any(str(item.get("path") or "") == "AGENTS.md" for item in files)
-            source_has_agents = agents.is_file() and not agents.is_symlink()
-            if not have_agents and not source_has_agents:
+            if not have_agents:
                 headed, row = record_text("AGENTS.md", ROUTER_BODY, regions, pack_date, 0)
                 write_file(out, Path("AGENTS.md"), headed)
                 files.append(row)
@@ -1444,6 +1441,41 @@ def extra_class(rel: str) -> str:
     return "takeover"
 
 
+def matches_generated_router(text: str) -> bool:
+    """True when the packed file is the router pointer this builder writes.
+
+    The pointer text must equal the generated file, including its cortex header.
+    A Cortex note may sit in front when the agent loads AGENTS.md. A sentence
+    inside a longer file does not match.
+    """
+    body = text
+    if text.startswith("Cortex note.\n"):
+        split = text.find("\n\n")
+        if split == -1:
+            return False
+        body = text[split + 2 :]
+    date = _header_date(body)
+    if not date:
+        return False
+    expected, _row = record_text("AGENTS.md", ROUTER_BODY, {}, date, 0)
+    return body == expected
+
+
+def _header_date(text: str) -> str:
+    start = text.find(HEADER_OPEN)
+    if start < 0 or start > 4000:
+        return ""
+    end = text.find(HEADER_CLOSE, start)
+    if end < 0:
+        return ""
+    for line in text[start:end].splitlines():
+        if line.startswith("date: "):
+            date = line[len("date: ") :]
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+                return date
+    return ""
+
+
 def verify_pack(folder: Path, home: Path | None = None) -> dict:
     folder = folder.resolve()
     manifest_path = folder / "manifest.json"
@@ -1534,7 +1566,7 @@ def verify_pack(folder: Path, home: Path | None = None) -> dict:
                         packed_text = packed_path.read_text(encoding="utf-8")
                     except OSError:
                         packed_text = ""
-                    if is_router_pointer(packed_text):
+                    if matches_generated_router(packed_text):
                         continue
                 gone.append(rel)
                 continue

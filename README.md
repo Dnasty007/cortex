@@ -15,11 +15,11 @@ python scanner/pack_brain.py --pack <pack> --dest <empty-folder>
 python scanner/walk_test.py <pack>
 ```
 
-A multi-step process is a numbered folder: `sequences/<process>/01_name/CONTEXT.md`. Both packers copy that file only. `output/` and every other file in the step stay in the source. `manifest.sequences` lists the steps when any were packed. Two steps in one process that share a number stop the pack and name the folders. Gaps such as 01, 02, 05 keep that order.
+A multi-step process is a numbered folder: `sequences/<process>/01_name/CONTEXT.md`. Both packers copy that file only, and only when it is present. `output/` and every other file in the step stay in the source. `manifest.sequences` lists the steps when any were packed. The slug in that list is the name without the `01_` prefix. Two step folders in one process that share a number stop the pack and name the folders, even when one has no `CONTEXT.md`. Step `00` is rejected. A step folder whose name starts with a digit but is not `NN_slug` is an error. Gaps such as 01, 02, 05 keep that order.
 
-The walk test reads the pack and does not write. It checks every manifest sha256, checks that STOP.json is the first entry in the manifest read list, and prints the birth line, the growth counts, and the sequence steps.
+The walk test reads the pack and does not write. It checks every manifest sha256, checks that STOP.json is the first entry in the manifest read list, and prints the birth line, the growth counts, and the sequence steps. A step `CONTEXT.md` on disk that is not in the manifest fails the walk, and so does a listed step that is missing.
 
-`--router` writes a short `AGENTS.md` pointer when the source does not already have one. `BIRTH.md` and `START.md` stay the primary entry.
+`--router` writes a short `AGENTS.md` pointer when the pack will not already contain one. A Hermes home and a portable source keep their own `AGENTS.md` on disk and still get the pointer in the pack. A builder that packs the source `AGENTS.md` keeps that file. The portable pointer does not name `START.md`.
 
 ```bat
 python cortex_pack.py --router <skills-folder>

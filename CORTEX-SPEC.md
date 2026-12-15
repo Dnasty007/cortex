@@ -56,18 +56,18 @@ layout.notes: Each skill copy is only SKILL.md. Files beside a skill stay in the
 sequences: sequences/<process>/<NN>_<slug>/CONTEXT.md
 sequences.pack: both builders copy that CONTEXT.md and no other file in the step. output/ and every other step file stay in the source.
 sequences.process: lowercase words separated by hyphens.
-sequences.step: NN is 01 through 99. The slug is lowercase words separated by hyphens. Order is the number. A gap, such as 01 then 02 then 05, keeps that order.
-sequences.duplicate: two steps in one process with the same NN are an error. Both builders and the walk test stop and name each folder.
+sequences.step: NN is 01 through 99. Step 00 is rejected. A step folder whose name starts with a digit but is not NN_slug is an error, and the error names that folder. The slug is lowercase words separated by hyphens. Order is the number. A gap, such as 01 then 02 then 05, keeps that order.
+sequences.duplicate: two step folders in one process with the same NN are an error, even when one of them has no CONTEXT.md. Both builders and the walk test stop and name each folder. A CONTEXT.md is packed only when that file is present.
 sequences.header: type guide. brain-region frontal-l. The skill field is empty.
-sequences.index: manifest.sequences when at least one step is packed. The key is absent when there are none. Each process has name and steps. Each step has order, slug, path, and sha256.
+sequences.index: manifest.sequences when at least one step is packed. The key is absent when there are none. Each process has name and steps. Each step has order, slug, path, and sha256. The slug does not include the NN_ prefix.
 sequences.contract: a packed CONTEXT.md is a manifest.files row, so its path, bytes, and sha256 are in the contract body. manifest.sequences is not a contract body key.
 context.headings: CONTEXT.md has the headings ## Inputs, ## Process, ## Outputs, and ## Check.
 context.check: Check names a person or a file. A check that is not a person may write check.md beside the output, with the first line pass or fail: and the reason. check.md stays in the source.
 router: AGENTS.md
 router.flag: --router on cortex_pack.py and on scanner/pack_brain.py
-router.writes: the pointer only when the source has no AGENTS.md. An existing AGENTS.md is not replaced.
-router.role: a short pointer. BIRTH.md and START.md stay the primary entry. The read order does not change.
-router.text: the pointer names BIRTH.md and START.md, and it says the manifest read list begins with STOP.json.
+router.writes: the pointer when this builder will not already pack an AGENTS.md. A source AGENTS.md that this builder packs is kept unchanged. A Hermes home and a portable source do not pack their own AGENTS.md, so --router still writes the pointer and leaves the source file unchanged.
+router.role: a short pointer. The read order does not change. A sealed pack still has START.md. A portable pack does not.
+router.text: the sealed pointer names BIRTH.md and START.md. The portable pointer names BIRTH.md and does not name START.md. Both say the manifest read list begins with STOP.json. A packed AGENTS.md that is no longer in the home counts as gone unless the whole file is the generated pointer.
 
 ## header
 
@@ -161,7 +161,8 @@ walk: python scanner/walk_test.py <pack>
 walk.readonly: the script does not write, accept a note, or start an agent.
 walk.checksum: every sha256 in manifest.files[] is compared to the file bytes.
 walk.stop: STOP.json is the first entry in manifest.read_list.
-walk.duplicate: a repeated NN names the folders and the script exits 1.
+walk.duplicate: a repeated NN names the folders and the script exits 1. A step numbered 00, or a step folder whose name starts with a digit but is not NN_slug, does the same.
+walk.sequences: a step CONTEXT.md on disk that is not in manifest.files fails the walk. A step listed in manifest.files and missing on disk fails the walk. When manifest.sequences is present, its order, slug, path, and sha256 are checked against the packed file, and a step listed there but missing also fails the walk.
 walk.report: the birth line, the pending count, the accepted count, and each sequence step. A missing check.md is reported as no check file. That report is not a failure.
 walk.headings: a packed CONTEXT.md without ## Inputs, ## Process, ## Outputs, and ## Check fails the walk.
 
