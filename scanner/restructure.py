@@ -8,10 +8,12 @@ delete, pack, or edit the source.
 from __future__ import annotations
 
 import hashlib
+import os
 import sys
+import tempfile
 from pathlib import Path
 
-from pack_brain import is_under, residue, scrub
+from pack_brain import PHONE, is_under, residue, scrub
 from sequences import PROCESS_NAME, STEP_NAME
 
 
@@ -44,9 +46,22 @@ def backup_reason(name: str) -> str:
         return "the name is an obvious backup or old copy"
     if len(stem) >= 4 and stem.endswith(")") and " (" in stem:
         number = stem[stem.rfind(" (") + 2 : -1]
-        if number.isdigit():
+        if number.isdigit() and len(number) <= 2 and int(number) >= 1:
             return "the name is a numbered copy"
     return ""
+
+
+def _visible_anchor(path: str) -> bool:
+    return not any(part.startswith(".") for part in Path(path).parts)
+
+
+def _mask_phones(text: str, identity: str) -> str:
+    suffix = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:8]
+
+    def replace(_match: object) -> str:
+        return f"[phone]-{suffix}"
+
+    return PHONE.sub(replace, text)
 
 
 def _regular_file(path: Path) -> bool:
@@ -150,7 +165,12 @@ def propose(source: Path) -> str:
     kept: list[dict[str, str]] = []
     for row in rows:
         digest = row.pop("sha256", "")
-        if row["role"] == "dead" or not digest:
+        if (
+            row["role"] == "dead"
+            or not digest
+            or not _visible_anchor(row["path"])
+            or row.get("evidence") == "symlink, not followed"
+        ):
             kept.append(row)
             continue
         earlier = seen_hash.get(digest)
@@ -187,7 +207,19 @@ def propose(source: Path) -> str:
             if parent in folders:
                 row["destination"] = RAY
                 row["evidence"] = f"shares {order} in sequences/{process}: {named}"
-    text = _render(rows, clashes)
+    shown = []
+    for row in rows:
+        identity = row["path"]
+        shown.append({
+            "path": _mask_phones(row["path"], identity),
+            "role": row["role"],
+            "destination": _mask_phones(row["destination"], identity),
+            "evidence": _mask_phones(row["evidence"], identity),
+        })
+    shown_clashes: dict[tuple[str, str], list[str]] = {}
+    for key, folders in clashes.items():
+        shown_clashes[key] = [_mask_phones(folder, folder) for folder in folders]
+    text = _render(shown, shown_clashes)
     scrubbed, _counts = scrub(text)
     if residue(scrubbed):
         scrubbed = _counts_only(rows) + "\nThe proposal still matched a secret pattern after scrubbing, so file paths were left out.\n"
@@ -283,7 +315,32 @@ def write_proposal(source: Path, dest: Path) -> Path:
     if not _outside(source, dest):
         raise SystemExit("Choose a proposal folder outside the source.")
     target = dest / "proposal.md"
-    target.write_text(text, encoding="utf-8", newline="\n")
+    try:
+        linked = target.is_symlink()
+    except OSError as error:
+        raise SystemExit("proposal.md could not be read.") from error
+    if linked:
+        raise SystemExit("proposal.md is a link. Refusing to write through it.")
+    if target.exists():
+        try:
+            shared = target.stat().st_nlink > 1
+        except OSError as error:
+            raise SystemExit("proposal.md could not be read.") from error
+        if shared:
+            raise SystemExit("proposal.md is a hard link. Refusing to write through it.")
+    fd, tmp_name = tempfile.mkstemp(prefix=".proposal-", suffix=".tmp", dir=dest)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
     return target
 
 

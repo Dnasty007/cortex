@@ -276,19 +276,19 @@ start: nothing in the pack starts itself
 
 command: python scanner/restructure.py <folder> --out <proposal-dir>
 readonly: the script does not modify the source. It does not move, delete, or pack a file.
-out: the proposal directory sits outside the source. The script writes proposal.md there.
+out: the proposal directory sits outside the source. The script writes proposal.md there. It refuses when proposal.md is a symlink or a hard link. It writes a temporary file in that folder and then replaces proposal.md.
 roles: catalog, contract, factory, product, dead, unknown
 unknown: a file with no confident rule is unknown. Its destination is the text Ray decides.
-dead: dead is only an exact sha256 duplicate of an earlier file, or a name that is an obvious backup or old copy. The proposal states that evidence. The file is not deleted.
-dead.duplicate: paths are sorted. The first file keeps its role. Each later file with the same sha256 is dead, and the evidence names the kept path.
-dead.backup: a name ending in .bak, .backup, .old, .orig, or ~. A stem ending in copy, backup, (old), or a space plus a parenthesized number.
+dead: dead is only an exact sha256 duplicate of an earlier visible file, or a name that is an obvious backup or old copy. The proposal states that evidence. The file is not deleted.
+dead.duplicate: paths are sorted. A hidden file or a symlink is not the kept file. A visible file is not marked dead because it matches a hidden file or a symlink. The first other file keeps its role. Each later visible file with the same sha256 is dead, and the evidence names the kept path.
+dead.backup: a name ending in .bak, .backup, .old, .orig, or ~. A stem ending in copy, backup, (old), or a space plus a parenthesized copy number from 1 to 99. A year in parentheses, such as (2024), is not a numbered copy.
 catalog: a root README.md, AGENTS.md, CLAUDE.md, SOUL.md, GEMINI.md, START.md, BIRTH.md, GROW.md, INDEX.md, or _index.md.
 contract: a file named CONTEXT.md.
 factory: a file named SKILL.md. The suggested destination is skills/<category>/<name>/SKILL.md.
 product: a file inside a folder named output, or a check.md in a numbered step. The destination says left behind.
 sequence.suggest: a CONTEXT.md already inside <process>/<NN_slug>/ is suggested at sequences/<process>/<NN_slug>/CONTEXT.md. A repeated NN is not given a destination. The proposal names both folders and says Ray decides.
 hidden: a directory whose name starts with a dot is not walked.
-scrub: the proposal text is scrubbed with the same secret, email, and phone patterns as a pack.
+scrub: the proposal text is scrubbed with the same secret, email, and phone patterns as a pack. A phone in a path is rewritten with a short hash of that path so two scrubbed names stay different.
 
 ## open questions
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import unittest
@@ -100,6 +101,7 @@ class RestructureTests(unittest.TestCase):
         self.assertEqual(snapshot(self.source), before)
         self.assertEqual(target, self.out / "proposal.md")
         self.assertEqual(target.read_text(encoding="utf-8"), text)
+        self.assertEqual(list(self.out.glob(".proposal-*.tmp")), [])
 
     def test_a_proposal_inside_the_source_is_refused(self) -> None:
         before = snapshot(self.source)
@@ -108,6 +110,103 @@ class RestructureTests(unittest.TestCase):
         self.assertIn("outside the source", str(caught.exception))
         self.assertEqual(snapshot(self.source), before)
         self.assertFalse((self.source / "inside" / "proposal.md").exists())
+
+    def test_a_linked_proposal_does_not_change_the_source(self) -> None:
+        inside = self.source / "notes" / "kept.md"
+        write(inside, "source bytes\n")
+        before = inside.read_bytes()
+        source_before = snapshot(self.source)
+        self.out.mkdir()
+        try:
+            os.symlink(inside, self.out / "proposal.md")
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                self.skipTest("This account cannot create a symlink.")
+            raise
+        with self.assertRaises(SystemExit) as caught:
+            write_proposal(self.source, self.out)
+        self.assertIn("link", str(caught.exception))
+        self.assertTrue((self.out / "proposal.md").is_symlink())
+        self.assertEqual(inside.read_bytes(), before)
+        self.assertEqual(snapshot(self.source), source_before)
+
+    def test_a_hard_link_proposal_does_not_change_the_source(self) -> None:
+        inside = self.source / "notes" / "kept.md"
+        write(inside, "source bytes\n")
+        before = inside.read_bytes()
+        source_before = snapshot(self.source)
+        self.out.mkdir()
+        os.link(inside, self.out / "proposal.md")
+        with self.assertRaises(SystemExit) as caught:
+            write_proposal(self.source, self.out)
+        self.assertIn("hard link", str(caught.exception))
+        self.assertEqual(inside.read_bytes(), before)
+        self.assertEqual((self.out / "proposal.md").read_bytes(), before)
+        self.assertEqual(snapshot(self.source), source_before)
+
+    def test_a_year_in_parentheses_is_not_a_numbered_copy(self) -> None:
+        source = self.tmp / "copies"
+        write(source / "notes (1).md", "one\n")
+        write(source / "notes (2).md", "two\n")
+        write(source / "report (2024).md", "a year\n")
+        text = propose(source)
+        one = text.split("path: notes (1).md", 1)[1].split("path:", 1)[0]
+        two = text.split("path: notes (2).md", 1)[1].split("path:", 1)[0]
+        year = text.split("path: report (2024).md", 1)[1].split("path:", 1)[0]
+        self.assertIn("role: dead", one)
+        self.assertIn("the name is a numbered copy", one)
+        self.assertIn("role: dead", two)
+        self.assertIn("the name is a numbered copy", two)
+        self.assertIn("role: unknown", year)
+        self.assertNotIn("role: dead", year)
+        self.assertNotIn("numbered copy", year)
+
+    def test_a_hidden_file_is_not_the_kept_duplicate(self) -> None:
+        source = self.tmp / "anchors"
+        write(source / ".same.md", "same words\n")
+        write(source / "notes.md", "same words\n")
+        write(source / "notes" / ".hidden.md", "folder match\n")
+        write(source / "notes" / "visible.md", "folder match\n")
+        text = propose(source)
+        for label in ("notes.md", "notes/visible.md"):
+            section = text.split(f"path: {label}", 1)[1].split("path:", 1)[0]
+            self.assertNotIn("role: dead", section)
+            self.assertNotIn("same sha256", section)
+
+    def test_a_symlink_is_not_the_kept_duplicate(self) -> None:
+        source = self.tmp / "links"
+        write(source / "plain.md", "linked words\n")
+        write(source / "copy.md", "linked words\n")
+        try:
+            os.symlink(source / "plain.md", source / "alias.md")
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                self.skipTest("This account cannot create a symlink.")
+            raise
+        text = propose(source)
+        alias = text.split("path: alias.md", 1)[1].split("path:", 1)[0]
+        self.assertIn("symlink, not followed", alias)
+        self.assertNotIn("role: dead", alias)
+        self.assertNotIn("same sha256 as alias.md", text)
+        copy = text.split("path: copy.md", 1)[1].split("path:", 1)[0]
+        plain = text.split("path: plain.md", 1)[1].split("path:", 1)[0]
+        self.assertNotIn("role: dead", copy)
+        self.assertIn("role: dead", plain)
+        self.assertIn("same sha256 as copy.md", plain)
+
+    def test_phone_file_names_stay_distinct(self) -> None:
+        source = self.tmp / "phones"
+        first = "215-555-0101"
+        second = "215-555-0199"
+        write(source / f"{first}.md", "a\n")
+        write(source / f"{second}.md", "b\n")
+        text = propose(source)
+        self.assertNotIn(first, text)
+        self.assertNotIn(second, text)
+        paths = [line for line in text.splitlines() if line.startswith("- path:")]
+        self.assertEqual(len(paths), 2)
+        self.assertNotEqual(paths[0], paths[1])
+        self.assertTrue(all("[phone]-" in line and len(line.split("[phone]-", 1)[1]) >= 8 for line in paths))
 
 
 if __name__ == "__main__":
