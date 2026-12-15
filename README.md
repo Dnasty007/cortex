@@ -26,6 +26,12 @@ python cortex_pack.py --router <skills-folder>
 python scanner/pack_brain.py --router --home <home> --out <pack>
 ```
 
+`scanner/restructure.py` reads an existing folder and writes a proposal outside it. It does not move or delete anything. A file is catalog, contract, factory, product, dead, or unknown. Unknown means the rules could not place it, and the destination says Ray decides. Dead is only an exact duplicate or an obvious backup name, and the proposal states the evidence.
+
+```bat
+python scanner/restructure.py <folder> --out <proposal-dir>
+```
+
 ## Setup
 
 ```bat

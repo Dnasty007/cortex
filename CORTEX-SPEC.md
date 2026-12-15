@@ -272,6 +272,24 @@ live.secret: a secret-shaped name is one of auth.json, .env, .env.local, credent
 source: read only. The source folder is not modified.
 start: nothing in the pack starts itself
 
+## restructure
+
+command: python scanner/restructure.py <folder> --out <proposal-dir>
+readonly: the script does not modify the source. It does not move, delete, or pack a file.
+out: the proposal directory sits outside the source. The script writes proposal.md there.
+roles: catalog, contract, factory, product, dead, unknown
+unknown: a file with no confident rule is unknown. Its destination is the text Ray decides.
+dead: dead is only an exact sha256 duplicate of an earlier file, or a name that is an obvious backup or old copy. The proposal states that evidence. The file is not deleted.
+dead.duplicate: paths are sorted. The first file keeps its role. Each later file with the same sha256 is dead, and the evidence names the kept path.
+dead.backup: a name ending in .bak, .backup, .old, .orig, or ~. A stem ending in copy, backup, (old), or a space plus a parenthesized number.
+catalog: a root README.md, AGENTS.md, CLAUDE.md, SOUL.md, GEMINI.md, START.md, BIRTH.md, GROW.md, INDEX.md, or _index.md.
+contract: a file named CONTEXT.md.
+factory: a file named SKILL.md. The suggested destination is skills/<category>/<name>/SKILL.md.
+product: a file inside a folder named output, or a check.md in a numbered step. The destination says left behind.
+sequence.suggest: a CONTEXT.md already inside <process>/<NN_slug>/ is suggested at sequences/<process>/<NN_slug>/CONTEXT.md. A repeated NN is not given a destination. The proposal names both folders and says Ray decides.
+hidden: a directory whose name starts with a dot is not walked.
+scrub: the proposal text is scrubbed with the same secret, email, and phone patterns as a pack.
+
 ## open questions
 
 frontmatter.first_line: answered above. The packer does not leave this choice open.
