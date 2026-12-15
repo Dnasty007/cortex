@@ -17,6 +17,15 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
+from sequences import (
+    ROUTER_BODY,
+    SequenceError,
+    build_read_list,
+    is_sequence_context,
+    sequence_pairs,
+    sequences_index,
+)
+
 SECRET = re.compile(
     r"(?i)(api[_-]?key\s*[:=]\s*\S+|secret\s*[:=]\s*\S+|password\s*[:=]\s*\S+"
     r"|token\s*[:=]\s*\S{8,}|bearer\s+[a-z0-9._\-]{12,}"
@@ -343,6 +352,8 @@ def cortex_fields(posix: str, text: str, regions: dict[str, str], date: str) -> 
         kind, region = "query", "brainstem"
     elif posix == "growth/kept.md":
         kind, region = "growth-index", "temporal-l"
+    elif is_sequence_context(posix):
+        kind, region = "guide", "frontal-l"
     elif posix.startswith("growth/"):
         kind, region = "growth", "temporal-l"
     elif posix in set(GATE_REL.values()):
@@ -973,7 +984,7 @@ def ensure_growth_dirs(root: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
 
 
-def build_pack(home: Path, out: Path, label: str, rules_only: bool = False, hold: set[str] | None = None) -> dict:
+def build_pack(home: Path, out: Path, label: str, rules_only: bool = False, hold: set[str] | None = None, router: bool = False) -> dict:
     assert_pattern_frozen()
     home = home.resolve()
     out = out.resolve()
@@ -994,6 +1005,11 @@ def build_pack(home: Path, out: Path, label: str, rules_only: bool = False, hold
 
     try:
         planned, skill_skips, missing = craft_plan(home, kind)
+        try:
+            for source, posix in sequence_pairs(home):
+                planned.append((source, Path(posix)))
+        except SequenceError as error:
+            raise PackError(str(error)) from error
         skipped.extend(skill_skips)
 
         titles: set[str] = set()
@@ -1063,6 +1079,12 @@ def build_pack(home: Path, out: Path, label: str, rules_only: bool = False, hold
                 if label_text not in scheduled:
                     scheduled.append(label_text)
         scheduled.sort(key=str.casefold)
+        if router:
+            have_agents = any(str(item.get("path") or "") == "AGENTS.md" for item in files)
+            if not have_agents:
+                headed, row = record_text("AGENTS.md", ROUTER_BODY, regions, pack_date, 0)
+                write_file(out, Path("AGENTS.md"), headed)
+                files.append(row)
         restamp_loaded(out, kind, files, loaded_note(kind, titles, held_shown, left_behind, rules_only))
         ask, ask_row = record_text("ASK.md", ask_text(kind, titles, notes, sum(counts.values()), left_behind, rules_only, held_shown, voice), regions, pack_date)
         write_file(out, Path("ASK.md"), ask)
@@ -1149,6 +1171,10 @@ def build_pack(home: Path, out: Path, label: str, rules_only: bool = False, hold
             if item.get("type") == "skill"
         ]
         manifest["growth"] = {"pending": [], "accepted": []}
+        manifest["read_list"] = build_read_list(files)
+        index = sequences_index(files)
+        if index:
+            manifest["sequences"] = index
         manifest["query"] = 'node brain-query.mjs . "show me everything in temporal updated after YYYY-MM-DD"'
         manifest["contract"] = contract_hash(manifest)
         write_file(out, Path("manifest.json"), json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
@@ -1175,6 +1201,8 @@ def allowed_install_rel(rel: str) -> bool:
     if text.startswith(".agents/skills/") and text.endswith("/SKILL.md"):
         return True
     if text.startswith(".cursor/rules/") and text.endswith((".md", ".mdc")):
+        return True
+    if is_sequence_context(text):
         return True
     return text in set(GATE_REL.values())
 
@@ -1413,6 +1441,41 @@ def extra_class(rel: str) -> str:
     return "takeover"
 
 
+def matches_generated_router(text: str) -> bool:
+    """True when the packed file is the router pointer this builder writes.
+
+    The pointer text must equal the generated file, including its cortex header.
+    A Cortex note may sit in front when the agent loads AGENTS.md. A sentence
+    inside a longer file does not match.
+    """
+    body = text
+    if text.startswith("Cortex note.\n"):
+        split = text.find("\n\n")
+        if split == -1:
+            return False
+        body = text[split + 2 :]
+    date = _header_date(body)
+    if not date:
+        return False
+    expected, _row = record_text("AGENTS.md", ROUTER_BODY, {}, date, 0)
+    return body == expected
+
+
+def _header_date(text: str) -> str:
+    start = text.find(HEADER_OPEN)
+    if start < 0 or start > 4000:
+        return ""
+    end = text.find(HEADER_CLOSE, start)
+    if end < 0:
+        return ""
+    for line in text[start:end].splitlines():
+        if line.startswith("date: "):
+            date = line[len("date: ") :]
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+                return date
+    return ""
+
+
 def verify_pack(folder: Path, home: Path | None = None) -> dict:
     folder = folder.resolve()
     manifest_path = folder / "manifest.json"
@@ -1473,6 +1536,11 @@ def verify_pack(folder: Path, home: Path | None = None) -> dict:
         live_map: dict[str, str] = {}
         kind_now = home_kind(home) or "hermes"
         fresh, _skipped, _missing = craft_plan(home, kind_now)
+        try:
+            for source, posix in sequence_pairs(home):
+                fresh.append((source, Path(posix)))
+        except SequenceError as error:
+            raise PackError(str(error)) from error
         for source, rel in fresh:
             if SKIP_NAME.search(source.name):
                 continue
@@ -1492,6 +1560,14 @@ def verify_pack(folder: Path, home: Path | None = None) -> dict:
             if not rel or rel in GENERATED:
                 continue
             if rel not in live_map:
+                if rel == "AGENTS.md":
+                    packed_path = folder / rel
+                    try:
+                        packed_text = packed_path.read_text(encoding="utf-8")
+                    except OSError:
+                        packed_text = ""
+                    if matches_generated_router(packed_text):
+                        continue
                 gone.append(rel)
                 continue
             packed_path = folder / rel
@@ -1716,6 +1792,7 @@ def main() -> None:
     parser.add_argument("--rules-only", action="store_true")
     parser.add_argument("--hold", action="append", default=[])
     parser.add_argument("--init-lock", action="store_true")
+    parser.add_argument("--router", action="store_true")
     args = parser.parse_args()
     try:
         if args.init_lock:
@@ -1741,7 +1818,7 @@ def main() -> None:
         else:
             if not args.home or not args.out:
                 raise PackError("Build needs --home and --out.")
-            manifest = build_pack(Path(args.home), Path(args.out), args.label, rules_only=args.rules_only, hold=set(args.hold))
+            manifest = build_pack(Path(args.home), Path(args.out), args.label, rules_only=args.rules_only, hold=set(args.hold), router=args.router)
             result = {
                 "ok": True,
                 "files": len(manifest["files"]),
